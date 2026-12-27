@@ -16,16 +16,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core python3-venv
+
+      - name: Install Python packages
+        run: |
           python3 -m venv .venv
-          .venv/bin/pip install pillow edge-tts
+          .venv/bin/pip install edge-tts
 
       - name: Create video
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: |
           .venv/bin/python scripts/video_maker.py
 
       - name: Save generated video
         uses: actions/upload-artifact@v4
         with:
-          name: brightatom-first-short
+          name: brightatom-real-footage
           path: brightatom_first_short.mp4
           if-no-files-found: error
