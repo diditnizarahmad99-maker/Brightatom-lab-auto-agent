@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
-python -m pip install pillow
+          python -m pip install pillow
 
       - name: Create video
         run: |
@@ -27,3 +27,4 @@ python -m pip install pillow
         with:
           name: brightatom-first-short
           path: brightatom_first_short.mp4
+          if-no-files-found: error
