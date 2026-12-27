@@ -1,128 +1,185 @@
 
-import subprocess
 import os
 import math
-from PIL import Image, ImageDraw, ImageFont
+import asyncio
+import subprocess
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import edge_tts
 
-W, H, FPS = 360, 640, 12
+W, H = 720, 1280
+FPS = 15
 DURATION = 30
 OUT = "brightatom_first_short.mp4"
 
-BLUE = (16, 43, 99)
-CYAN = (22, 198, 232)
-YELLOW = (255, 198, 41)
+BLUE = (10, 25, 65)
+CYAN = (25, 205, 240)
+YELLOW = (255, 200, 45)
 WHITE = (255, 255, 255)
 
-FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-font_big = ImageFont.truetype(FONT_PATH, 30)
-font_mid = ImageFont.truetype(FONT_PATH, 19)
-font_small = ImageFont.truetype(FONT_PATH, 15)
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+BIG = ImageFont.truetype(FONT, 66)
+MID = ImageFont.truetype(FONT, 42)
+SMALL = ImageFont.truetype(FONT, 29)
 
 os.makedirs("frames", exist_ok=True)
 
-# Create background only once
-bg = Image.new("RGB", (W, H))
-pixels = bg.load()
+def run(cmd):
+    subprocess.run(cmd, check=True)
 
-for y in range(H):
-    for x in range(W):
-        glow = max(0, 1 - math.sqrt((x-180)**2 + (y-250)**2)/500)
-        pixels[x, y] = (
-            int(BLUE[0] + glow*5),
-            int(BLUE[1] + glow*25),
-            int(BLUE[2] + glow*45)
-        )
+def make_background():
+    im = Image.new("RGB", (W, H))
+    p = im.load()
+    for y in range(H):
+        for x in range(W):
+            glow = max(0, 1 - math.sqrt(
+                ((x-360)/650)**2 + ((y-480)/950)**2
+            ))
+            p[x, y] = (
+                int(BLUE[0] + glow*5),
+                int(BLUE[1] + glow*25),
+                int(BLUE[2] + glow*65)
+            )
+    return im
 
-def draw_banana(d, x, y, scale=1):
-    points = [
-        (x, y+20*scale),
-        (x+20*scale, y-10*scale),
-        (x+75*scale, y-15*scale),
-        (x+100*scale, y+10*scale),
-        (x+70*scale, y+5*scale),
-        (x+30*scale, y+30*scale)
+BG = make_background()
+
+def centered(d, text, y, font, color=WHITE):
+    b = d.textbbox((0, 0), text, font=font)
+    d.text(((W-(b[2]-b[0]))/2, y), text,
+           font=font, fill=color, stroke_width=1,
+           stroke_fill=(5, 15, 40))
+
+def banana(d, x, y, scale, t):
+    # Curved stylized banana
+    pts = [
+        (x, y+40*scale),
+        (x+35*scale, y-20*scale),
+        (x+100*scale, y-45*scale),
+        (x+180*scale, y-20*scale),
+        (x+230*scale, y+35*scale),
+        (x+175*scale, y+5*scale),
+        (x+105*scale, y+15*scale),
+        (x+45*scale, y+75*scale)
     ]
-    d.polygon(points, fill=YELLOW)
-    d.line(points[:4], fill=(255, 225, 100), width=4)
+    d.polygon(pts, fill=YELLOW)
+    d.line(pts, fill=(255, 230, 130), width=7)
+    d.ellipse((x-8, y+30*scale, x+15, y+55*scale),
+              fill=(90, 55, 25))
+    d.ellipse((x+218*scale, y+25*scale,
+               x+242*scale, y+48*scale),
+              fill=(100, 60, 30))
 
-def draw_atom(d, cx, cy, t):
-    for angle in [0, 60, 120]:
-        d.ellipse(
-            (cx-75, cy-28, cx+75, cy+28),
-            outline=CYAN, width=2
-        )
-    d.ellipse((cx-13, cy-13, cx+13, cy+13), fill=YELLOW)
-    ex = cx + math.cos(t*3)*75
-    ey = cy + math.sin(t*3)*28
-    d.ellipse((ex-7, ey-7, ex+7, ey+7), fill=WHITE)
+def atom(d, cx, cy, t, scale=1):
+    for phase in [0, 60, 120]:
+        a = math.radians(phase)
+        rx, ry = 190*scale, 85*scale
+        points = []
+        for i in range(100):
+            q = i*math.pi*2/99
+            px = rx*math.cos(q)
+            py = ry*math.sin(q)
+            X = cx + px*math.cos(a) - py*math.sin(a)
+            Y = cy + px*math.sin(a) + py*math.cos(a)
+            points.append((X, Y))
+        d.line(points, fill=CYAN, width=5)
 
-def draw_text(d, text, y, font=font_big, color=WHITE):
-    box = d.textbbox((0, 0), text, font=font)
-    width = box[2] - box[0]
-    d.text(((W-width)//2, y), text, font=font, fill=color)
+    d.ellipse((cx-28*scale, cy-28*scale,
+               cx+28*scale, cy+28*scale),
+              fill=YELLOW)
 
-for frame in range(DURATION*FPS):
+    for phase in [0, 2.1, 4.2]:
+        a = t*2 + phase
+        ex = cx + 190*scale*math.cos(a)
+        ey = cy + 85*scale*math.sin(a)
+        d.ellipse((ex-13, ey-13, ex+13, ey+13),
+                  fill=WHITE)
+
+def particle_field(d, t):
+    for i in range(45):
+        x = (i*137 + int(t*35)) % W
+        y = (i*251) % H
+        r = 2 + (i % 3)
+        d.ellipse((x-r, y-r, x+r, y+r),
+                  fill=(35, 110, 170))
+
+def scene(frame):
     t = frame/FPS
-    img = bg.copy()
+    img = BG.copy()
     d = ImageDraw.Draw(img)
 
-    # Decorative moving particles
-    for i in range(12):
-        x = int((i*47 + t*25) % W)
-        y = (i*83) % H
-        d.ellipse((x, y, x+3, y+3), fill=CYAN)
+    particle_field(d, t)
 
     if t < 6:
-        draw_text(d, "DID YOU KNOW?", 100)
-        draw_banana(d, 125, 270, 1.1)
-        draw_text(d, "BANANAS!", 440, font_mid, YELLOW)
+        centered(d, "DID YOU KNOW?", 160, MID, CYAN)
+        banana(d, 205, 480, 1.3, t)
+        centered(d, "BANANAS EMIT", 850, MID)
+        centered(d, "TINY AMOUNTS OF", 910, MID)
+        centered(d, "NATURAL RADIATION", 970, MID, YELLOW)
 
     elif t < 15:
-        draw_text(d, "BANANAS ARE", 90, font_mid)
-        draw_text(d, "NATURALLY", 135)
-        draw_text(d, "RADIOACTIVE!", 180, font_mid, YELLOW)
-        draw_banana(d, 130, 300, 0.9)
-        draw_atom(d, 180, 470, t)
+        centered(d, "NATURALLY", 150, MID)
+        centered(d, "RADIOACTIVE!", 220, BIG, YELLOW)
+        banana(d, 235, 420, 1.0, t)
+        atom(d, 360, 830, t, 0.85)
+        centered(d, "BUT WHY?", 1090, MID, CYAN)
 
     elif t < 24:
-        draw_text(d, "THE SCIENCE", 90)
-        draw_atom(d, 180, 260, t)
-        draw_text(d, "POTASSIUM-40", 390, font_mid, YELLOW)
-        draw_text(d, "A NATURAL ISOTOPE", 430, font_small)
-        draw_text(d, "FOUND IN BANANAS", 460, font_small)
+        centered(d, "MEET POTASSIUM-40", 160, MID, YELLOW)
+        atom(d, 360, 510, t, 1.0)
+        centered(d, "A NATURAL ISOTOPE", 820, MID)
+        centered(d, "FOUND IN POTASSIUM", 890, MID)
+        centered(d, "IN OUR FOOD", 960, MID, CYAN)
 
     else:
-        draw_text(d, "SCIENCE IS", 150, font_mid)
-        draw_text(d, "AMAZING!", 195, font_big, YELLOW)
-        draw_text(d, "BRIGHTATOM LAB", 350, font_mid)
-        draw_text(d, "FOLLOW FOR MORE", 400, font_small, CYAN)
+        centered(d, "NOTHING TO FEAR", 230, MID, CYAN)
+        centered(d, "IT'S NATURAL", 330, BIG, YELLOW)
+        atom(d, 360, 680, t, 0.65)
+        centered(d, "SCIENCE IS AMAZING!", 1000, MID)
+        centered(d, "BRIGHTATOM LAB", 1080, SMALL, CYAN)
+        centered(d, "FOLLOW FOR MORE", 1140, SMALL)
 
-    img.save(f"frames/frame_{frame:04d}.png")
+    return img
 
-# Voice narration
-script = (
-    "Did you know bananas are naturally radioactive? "
-    "They contain potassium, including a tiny amount of "
-    "a natural radioactive isotope called potassium forty. "
-    "This produces a very small amount of radiation. "
-    "It is a normal part of nature. "
-    "Science is amazing. Follow BrightAtom Lab for more!"
-)
+async def create_voice():
+    text = (
+        "Did you know bananas are naturally radioactive? "
+        "They contain potassium, including a tiny amount "
+        "of a natural isotope called potassium forty. "
+        "This isotope produces a very small amount of radiation. "
+        "It is a normal part of nature. "
+        "So there is no need to fear your banana. "
+        "Follow BrightAtom Lab for more surprising science!"
+    )
 
-subprocess.run([
-    "espeak-ng", "-w", "voice.wav", script
-], check=True)
+    communicate = edge_tts.Communicate(
+        text,
+        voice="en-US-AriaNeural",
+        rate="+5%",
+        pitch="+0Hz"
+    )
+    await communicate.save("voice.mp3")
 
-subprocess.run([
+asyncio.run(create_voice())
+
+total = DURATION * FPS
+
+for frame in range(total):
+    img = scene(frame)
+    img.save(f"frames/frame_{frame:04d}.jpg",
+             quality=85, optimize=True)
+
+run([
     "ffmpeg", "-y",
     "-framerate", str(FPS),
-    "-i", "frames/frame_%04d.png",
-    "-i", "voice.wav",
+    "-i", "frames/frame_%04d.jpg",
+    "-i", "voice.mp3",
     "-c:v", "libx264",
+    "-preset", "ultrafast",
+    "-crf", "24",
     "-pix_fmt", "yuv420p",
     "-c:a", "aac",
     "-shortest",
     OUT
-], check=True)
+])
 
-print("VIDEO CREATED:", OUT)
+print("BRIGHTATOM LAB VIDEO 2 CREATED")
