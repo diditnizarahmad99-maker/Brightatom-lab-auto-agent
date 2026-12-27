@@ -1,83 +1,70 @@
 
-import os
-import json
-import urllib.parse
-import urllib.request
-import subprocess
-import asyncio
-import glob
-import shutil
+import os, json, urllib.parse, urllib.request
+import subprocess, asyncio, shutil, textwrap
 import edge_tts
 
-API_KEY = os.environ.get("PIXABAY_API_KEY")
-OUTPUT = "brightatom_first_short.mp4"
-
-if not API_KEY:
-    raise RuntimeError("PIXABAY_API_KEY is missing!")
+API = os.environ["PIXABAY_API_KEY"]
+W, H, FPS, DURATION = 720, 1280, 24, 40
+OUT = "brightatom_first_short.mp4"
 
 os.makedirs("clips", exist_ok=True)
 os.makedirs("work", exist_ok=True)
 
-def run(command):
-    subprocess.run(command, check=True)
+def run(cmd):
+    subprocess.run(cmd, check=True)
 
-def get_footage(query, filename):
+def download_clip(query, output):
     params = urllib.parse.urlencode({
-        "key": API_KEY,
+        "key": API,
         "q": query,
         "video_type": "film",
-        "per_page": 10,
+        "per_page": 20,
         "safesearch": "true"
     })
-
     url = "https://pixabay.com/api/videos/?" + params
     req = urllib.request.Request(
-        url, headers={"User-Agent": "BrightAtomLab/1.0"}
+        url, headers={"User-Agent": "BrightAtomLab"}
     )
-
-    with urllib.request.urlopen(req, timeout=30) as response:
-        data = json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=40) as r:
+        data = json.loads(r.read())
 
     hits = data.get("hits", [])
     if not hits:
-        raise RuntimeError("No Pixabay footage found for: " + query)
+        raise RuntimeError("No footage: " + query)
 
     for hit in hits:
-        video = hit.get("videos", {})
-        item = video.get("large") or video.get("medium")
-        if not item or not item.get("url"):
+        videos = hit.get("videos", {})
+        item = videos.get("large") or videos.get("medium")
+        if not item:
             continue
-
         try:
-            request = urllib.request.Request(
+            req = urllib.request.Request(
                 item["url"],
                 headers={"User-Agent": "Mozilla/5.0"}
             )
-            with urllib.request.urlopen(request, timeout=60) as r:
-                with open(filename, "wb") as f:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                with open(output, "wb") as f:
                     shutil.copyfileobj(r, f)
-
-            if os.path.getsize(filename) > 10000:
-                print("Downloaded:", query)
+            if os.path.getsize(output) > 10000:
                 return
-        except Exception as e:
-            print("Trying another clip:", e)
+        except Exception:
+            pass
+    raise RuntimeError("Unable to download: " + query)
 
-    raise RuntimeError("Could not download footage: " + query)
-
-# Real footage searches
-searches = [
-    "banana fruit close up",
-    "banana plantation",
-    "scientific laboratory",
-    "fruit potassium"
+# Five documentary footage scenes
+queries = [
+    "banana fruit macro close up",
+    "banana plantation tropical",
+    "scientist laboratory research",
+    "molecular science animation",
+    "fresh bananas food close up"
 ]
 
-for i, query in enumerate(searches):
-    get_footage(query, f"clips/clip_{i}.mp4")
+for i, q in enumerate(queries):
+    download_clip(q, f"clips/clip_{i}.mp4")
 
-# Prepare vertical footage
-for i in range(len(searches)):
+# Make five vertical scenes, eight seconds each
+for i in range(5):
     run([
         "ffmpeg", "-y",
         "-stream_loop", "-1",
@@ -86,96 +73,141 @@ for i in range(len(searches)):
         "-an",
         "-vf",
         "scale=720:1280:force_original_aspect_ratio=increase,"
-        "crop=720:1280,fps=24,setsar=1",
+        "crop=720:1280,setsar=1,fps=24",
         "-c:v", "libx264",
         "-preset", "ultrafast",
-        "-pix_fmt", "yuv420p",
+        "-crf", "22",
         f"work/scene_{i}.mp4"
     ])
 
-# Join scenes
+# Concatenate scenes
 with open("work/list.txt", "w") as f:
-    for i in range(len(searches)):
+    for i in range(5):
         f.write(f"file 'scene_{i}.mp4'\n")
 
 run([
-    "ffmpeg", "-y",
-    "-f", "concat", "-safe", "0",
-    "-i", "work/list.txt",
-    "-c", "copy",
-    "work/video.mp4"
+    "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+    "-i", "work/list.txt", "-c", "copy",
+    "work/base.mp4"
 ])
 
-# Natural English narration
+# Narration script, paced for 40 seconds
 script = (
-    "Did you know bananas are naturally radioactive? "
-    "They contain potassium, and a tiny fraction of it "
-    "is a natural isotope called potassium forty. "
-    "This isotope is radioactive, but the amount in a banana "
-    "is extremely small. It is a normal part of nature. "
-    "So there is no reason to fear eating bananas. "
-    "Science is everywhere!"
+    "Have you ever wondered why bananas are radioactive? "
+    "It sounds surprising, but it is completely natural. "
+    "Bananas contain potassium, an essential element found "
+    "in many foods. A tiny fraction of natural potassium "
+    "is an isotope called potassium forty. "
+    "Potassium forty is radioactive, which means its atoms "
+    "can naturally release energy as they change. "
+    "But here is the important part. The amount in a banana "
+    "is extremely small. It is a normal feature of nature, "
+    "not a reason to avoid this fruit. "
+    "Even an everyday banana has a fascinating story. "
+    "Follow BrightAtom Lab for more science made simple!"
 )
 
-async def make_voice():
+async def create_voice():
     voice = edge_tts.Communicate(
         script,
         voice="en-US-AriaNeural",
-        rate="+0%",
+        rate="-8%",
         pitch="+0Hz"
     )
     await voice.save("work/voice.mp3")
 
-asyncio.run(make_voice())
+asyncio.run(create_voice())
 
-# English subtitles
-subtitles = """1
-00:00:00,000 --> 00:00:05,000
-Did you know bananas are naturally radioactive?
+# Get exact word timings from generated narration
+async def get_subtitles():
+    communicate = edge_tts.Communicate(
+        script,
+        voice="en-US-AriaNeural",
+        rate="-8%",
+        pitch="+0Hz"
+    )
+    with open("work/subtitles.srt", "w", encoding="utf-8") as f:
+        index = 1
+        words = []
+        start = None
+        end = None
 
-2
-00:00:05,000 --> 00:00:10,000
-They contain potassium, including a tiny fraction
-of a natural isotope called potassium forty.
+        async for event in communicate.stream():
+            if event["type"] == "WordBoundary":
+                offset = event["offset"] / 10000000
+                duration = event["duration"] / 10000000
+                word = event["text"].strip()
 
-3
-00:00:10,000 --> 00:00:16,000
-This isotope is radioactive, but the amount
-in a banana is extremely small.
+                if not word:
+                    continue
 
-4
-00:00:16,000 --> 00:00:22,000
-It is a normal part of nature.
-There is no reason to fear eating bananas.
+                if start is None:
+                    start = offset
+                end = offset + duration
+                words.append(word)
 
-5
-00:00:22,000 --> 00:00:26,000
-Science is everywhere!
-Follow BrightAtom Lab for more.
-"""
+                if len(words) >= 6:
+                    f.write(
+                        f"{index}\n"
+                        f"{stamp(start)} --> {stamp(end)}\n"
+                        f"{' '.join(words)}\n\n"
+                    )
+                    index += 1
+                    words = []
+                    start = None
+                    end = None
 
-with open("work/subtitles.srt", "w", encoding="utf-8") as f:
-    f.write(subtitles)
+        if words:
+            f.write(
+                f"{index}\n"
+                f"{stamp(start)} --> {stamp(end)}\n"
+                f"{' '.join(words)}\n\n"
+            )
 
-# Final video with narration and subtitles
+def stamp(seconds):
+    ms = int(seconds * 1000)
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02}:{m:02}:{s:02},{ms:03}"
+
+asyncio.run(get_subtitles())
+
+# Motion graphics overlay and modern subtitles
+filter_graph = (
+    "drawbox=x=0:y=0:w=iw:h=8:color=0x16C6E8@0.9:t=fill,"
+    "drawbox=x=35:y=ih-230:w=iw-70:h=145:"
+    "color=0x102B63@0.78:t=fill,"
+    "drawbox=x=35:y=ih-230:w=7:h=145:"
+    "color=0x16C6E8@1:t=fill,"
+    "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+    "text='BRIGHTATOM LAB':fontcolor=0x16C6E8:fontsize=22:"
+    "x=42:y=45,"
+    "subtitles=work/subtitles.srt:"
+    "force_style='FontName=DejaVu Sans,FontSize=20,"
+    "Bold=1,PrimaryColour=&H00FFFFFF,"
+    "OutlineColour=&H00102B63,BorderStyle=1,"
+    "Outline=2,Shadow=1,Alignment=2,MarginV=155'"
+)
+
+# Exact 40-second timeline; pad video if voice is shorter
 run([
     "ffmpeg", "-y",
-    "-i", "work/video.mp4",
+    "-i", "work/base.mp4",
     "-i", "work/voice.mp3",
-    "-vf",
-    "subtitles=work/subtitles.srt:"
-    "force_style='FontName=DejaVu Sans,FontSize=18,"
-    "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-    "BorderStyle=1,Outline=2,Alignment=2,MarginV=100'",
+    "-vf", filter_graph,
+    "-t", str(DURATION),
     "-map", "0:v:0",
     "-map", "1:a:0",
+    "-af", "apad=pad_dur=40",
     "-c:v", "libx264",
     "-preset", "ultrafast",
-    "-crf", "23",
+    "-crf", "22",
+    "-pix_fmt", "yuv420p",
     "-c:a", "aac",
-    "-shortest",
+    "-b:a", "128k",
     "-movflags", "+faststart",
-    OUTPUT
+    OUT
 ])
 
-print("REAL FOOTAGE VIDEO CREATED:", OUTPUT)
+print("BRIGHTATOM LAB 40 SECOND VIDEO CREATED")
