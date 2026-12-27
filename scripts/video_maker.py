@@ -1,11 +1,11 @@
 
+import subprocess
 import os
 import math
-import subprocess
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 720, 1280
-FPS = 24
+W, H, FPS = 360, 640, 12
+DURATION = 30
 OUT = "brightatom_first_short.mp4"
 
 BLUE = (16, 43, 99)
@@ -14,185 +14,115 @@ YELLOW = (255, 198, 41)
 WHITE = (255, 255, 255)
 
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+font_big = ImageFont.truetype(FONT_PATH, 30)
+font_mid = ImageFont.truetype(FONT_PATH, 19)
+font_small = ImageFont.truetype(FONT_PATH, 15)
 
-def font(size):
-    return ImageFont.truetype(FONT_PATH, size)
+os.makedirs("frames", exist_ok=True)
 
-def run(cmd):
-    subprocess.run(cmd, check=True)
+# Create background only once
+bg = Image.new("RGB", (W, H))
+pixels = bg.load()
 
-def background(t):
-    im = Image.new("RGB", (W, H))
-    px = im.load()
-
-    for y in range(H):
-        for x in range(W):
-            glow = max(0, 1 - math.sqrt(
-                ((x-W/2)/650)**2 + ((y-H/2)/900)**2
-            ))
-            px[x, y] = (
-                int(BLUE[0] + glow*5),
-                int(BLUE[1] + glow*25),
-                int(BLUE[2] + glow*45)
-            )
-
-    d = ImageDraw.Draw(im, "RGBA")
-
-    for i in range(22):
-        x = (i*137 + int(t*35)) % W
-        y = (i*211) % H
-        r = 3 + (i % 4)
-        d.ellipse((x-r, y-r, x+r, y+r),
-                  fill=(22,198,232,100))
-
-    return im
-
-def banana(d, t):
-    bob = math.sin(t*2)*15
-    cx, cy = W//2, 510 + bob
-
-    upper, lower = [], []
-    for i in range(101):
-        u = i/100
-        x = cx - 180 + 360*u
-        curve = 105*math.sin(math.pi*u)
-        width = 65*(math.sin(math.pi*u)**0.65)
-        upper.append((x, cy + curve - width))
-        lower.append((x, cy + curve + width))
-
-    d.polygon(upper + lower[::-1], fill=YELLOW)
-
-    d.line(upper, fill=(255,235,130), width=13)
-    d.line(lower, fill=(210,140,20), width=9)
-
-    d.ellipse((cx-190, cy-12, cx-160, cy+25),
-              fill=(100,65,30))
-    d.ellipse((cx+160, cy-10, cx+190, cy+20),
-              fill=(90,55,25))
-
-    d.text((cx, cy+180), "BANANA", font=font(36),
-           fill=WHITE, anchor="mm")
-
-def atom(d, t):
-    cx, cy = W//2, 550
-    pulse = 1 + 0.08*math.sin(t*4)
-
-    for angle in [0, 60, 120]:
-        d.arc(
-            (cx-190*pulse, cy-95*pulse,
-             cx+190*pulse, cy+95*pulse),
-            start=angle, end=angle+180,
-            fill=CYAN, width=5
+for y in range(H):
+    for x in range(W):
+        glow = max(0, 1 - math.sqrt((x-180)**2 + (y-250)**2)/500)
+        pixels[x, y] = (
+            int(BLUE[0] + glow*5),
+            int(BLUE[1] + glow*25),
+            int(BLUE[2] + glow*45)
         )
 
-    d.ellipse((cx-52,cy-52,cx+52,cy+52),
-              fill=YELLOW, outline=WHITE, width=5)
+def draw_banana(d, x, y, scale=1):
+    points = [
+        (x, y+20*scale),
+        (x+20*scale, y-10*scale),
+        (x+75*scale, y-15*scale),
+        (x+100*scale, y+10*scale),
+        (x+70*scale, y+5*scale),
+        (x+30*scale, y+30*scale)
+    ]
+    d.polygon(points, fill=YELLOW)
+    d.line(points[:4], fill=(255, 225, 100), width=4)
 
-    for i in range(8):
-        a = t*2 + i*math.pi/4
-        x = cx + math.cos(a)*155
-        y = cy + math.sin(a)*72
-        d.ellipse((x-11,y-11,x+11,y+11),
-                  fill=WHITE)
+def draw_atom(d, cx, cy, t):
+    for angle in [0, 60, 120]:
+        d.ellipse(
+            (cx-75, cy-28, cx+75, cy+28),
+            outline=CYAN, width=2
+        )
+    d.ellipse((cx-13, cy-13, cx+13, cy+13), fill=YELLOW)
+    ex = cx + math.cos(t*3)*75
+    ey = cy + math.sin(t*3)*28
+    d.ellipse((ex-7, ey-7, ex+7, ey+7), fill=WHITE)
 
-    d.text((cx, cy+150), "POTASSIUM-40",
-           font=font(32), fill=WHITE, anchor="mm")
+def draw_text(d, text, y, font=font_big, color=WHITE):
+    box = d.textbbox((0, 0), text, font=font)
+    width = box[2] - box[0]
+    d.text(((W-width)//2, y), text, font=font, fill=color)
 
-def headline(d, text, y=180, size=43):
-    d.text((W//2+3,y+3), text, font=font(size),
-           fill=(0,0,0), anchor="mm")
-    d.text((W//2,y), text, font=font(size),
-           fill=WHITE, anchor="mm")
+for frame in range(DURATION*FPS):
+    t = frame/FPS
+    img = bg.copy()
+    d = ImageDraw.Draw(img)
 
-def scene(im, t):
-    d = ImageDraw.Draw(im, "RGBA")
+    # Decorative moving particles
+    for i in range(12):
+        x = int((i*47 + t*25) % W)
+        y = (i*83) % H
+        d.ellipse((x, y, x+3, y+3), fill=CYAN)
 
     if t < 6:
-        headline(d, "DID YOU KNOW?", 190)
-        banana(d, t)
+        draw_text(d, "DID YOU KNOW?", 100)
+        draw_banana(d, 125, 270, 1.1)
+        draw_text(d, "BANANAS!", 440, font_mid, YELLOW)
 
     elif t < 15:
-        headline(d, "BANANAS ARE", 180, 40)
-        headline(d, "NATURALLY RADIOACTIVE!", 245, 35)
-        atom(d, t)
+        draw_text(d, "BANANAS ARE", 90, font_mid)
+        draw_text(d, "NATURALLY", 135)
+        draw_text(d, "RADIOACTIVE!", 180, font_mid, YELLOW)
+        draw_banana(d, 130, 300, 0.9)
+        draw_atom(d, 180, 470, t)
 
     elif t < 24:
-        headline(d, "THE SCIENCE", 190)
-        atom(d, t)
-        d.rounded_rectangle((75,850,645,990),
-                            radius=28, fill=(22,198,232,45),
-                            outline=CYAN, width=3)
-        d.text((W//2,900), "TINY AMOUNT OF",
-               font=font(27), fill=WHITE, anchor="mm")
-        d.text((W//2,950), "NATURAL RADIATION",
-               font=font(29), fill=YELLOW, anchor="mm")
+        draw_text(d, "THE SCIENCE", 90)
+        draw_atom(d, 180, 260, t)
+        draw_text(d, "POTASSIUM-40", 390, font_mid, YELLOW)
+        draw_text(d, "A NATURAL ISOTOPE", 430, font_small)
+        draw_text(d, "FOUND IN BANANAS", 460, font_small)
 
     else:
-        headline(d, "SCIENCE IS", 300, 48)
-        headline(d, "AMAZING!", 370, 62)
-        d.ellipse((W//2-90,520,W//2+90,700),
-                  outline=CYAN, width=8)
-        d.text((W//2,610), "BA", font=font(65),
-               fill=YELLOW, anchor="mm")
-        d.text((W//2,850), "BRIGHTATOM LAB",
-               font=font(38), fill=WHITE, anchor="mm")
-        d.text((W//2,920), "FOLLOW FOR MORE",
-               font=font(27), fill=CYAN, anchor="mm")
+        draw_text(d, "SCIENCE IS", 150, font_mid)
+        draw_text(d, "AMAZING!", 195, font_big, YELLOW)
+        draw_text(d, "BRIGHTATOM LAB", 350, font_mid)
+        draw_text(d, "FOLLOW FOR MORE", 400, font_small, CYAN)
 
-    # Moving bottom progress line
-    progress = min(1, t/30)
-    d.rounded_rectangle((50,1190,670,1202),
-                        radius=6, fill=(255,255,255,55))
-    d.rounded_rectangle((50,1190,50+620*progress,1202),
-                        radius=6, fill=YELLOW)
+    img.save(f"frames/frame_{frame:04d}.png")
 
-    return im
+# Voice narration
+script = (
+    "Did you know bananas are naturally radioactive? "
+    "They contain potassium, including a tiny amount of "
+    "a natural radioactive isotope called potassium forty. "
+    "This produces a very small amount of radiation. "
+    "It is a normal part of nature. "
+    "Science is amazing. Follow BrightAtom Lab for more!"
+)
 
-def main():
-    narration = (
-        "Did you know bananas are naturally radioactive? "
-        "They contain potassium, including a tiny amount "
-        "of a natural radioactive isotope called potassium forty. "
-        "This produces a very small amount of radiation. "
-        "It is a normal part of nature. "
-        "You do not need to worry about eating bananas. "
-        "Science is amazing. Follow BrightAtom Lab for more!"
-    )
+subprocess.run([
+    "espeak-ng", "-w", "voice.wav", script
+], check=True)
 
-    with open("narration.txt", "w", encoding="utf-8") as f:
-        f.write(narration)
+subprocess.run([
+    "ffmpeg", "-y",
+    "-framerate", str(FPS),
+    "-i", "frames/frame_%04d.png",
+    "-i", "voice.wav",
+    "-c:v", "libx264",
+    "-pix_fmt", "yuv420p",
+    "-c:a", "aac",
+    "-shortest",
+    OUT
+], check=True)
 
-    run([
-        "espeak-ng", "-v", "en-us", "-s", "140",
-        "-f", "narration.txt", "-w", "voice.wav"
-    ])
-
-    os.makedirs("frames", exist_ok=True)
-
-    # Fixed 30-second visual sequence
-    total_frames = FPS * 30
-
-    for i in range(total_frames):
-        t = i/FPS
-        im = background(t)
-        im = scene(im, t)
-        im.save(f"frames/frame_{i:05d}.png")
-
-    run([
-        "ffmpeg", "-y",
-        "-framerate", str(FPS),
-        "-i", "frames/frame_%05d.png",
-        "-i", "voice.wav",
-        "-vf", "scale=720:1280,format=yuv420p",
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-c:a", "aac",
-        "-shortest",
-        "-movflags", "+faststart",
-        OUT
-    ])
-
-    print("VIDEO CREATED:", OUT)
-
-if __name__ == "__main__":
-    main()
+print("VIDEO CREATED:", OUT)
