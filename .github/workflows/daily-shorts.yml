@@ -7,9 +7,15 @@ on:
 jobs:
   system-check:
     runs-on: ubuntu-latest
+
     steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Start BrightAtom Lab
-        run: echo "BrightAtom Lab is running!"
+        run: echo "BrightAtom Lab Auto Agent is running!"
 
       - name: Check Python
         run: python --version
